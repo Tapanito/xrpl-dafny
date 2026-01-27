@@ -200,19 +200,6 @@ method default_loan(lb: LoanBroker, default_amount: real) returns (new_lb: LoanB
 /**
   * Calculate the amount of first loss capital to liquidate for a default.
   * 
-  * Formula: covered_amount = loan_share * capped_cover * cover_liquidation
-  * 
-  * Where:
-  * - loan_share = default_amount / debt_total (proportional share of the defaulted loan)
-  * - capped_cover = Min(cover_available, debt_total * cover_minimum) (usable coverage)
-  * - cover_liquidation = fraction of allocated cover actually liquidated
-  * 
-  * Key properties proven:
-  * 1. result >= 0 (non-negative)
-  * 2. result <= default_amount (cannot liquidate more than defaulted)
-  * 3. result <= default_amount * cover_minimum (proportional bound)
-  * 4. result <= capped_cover (cannot exceed available coverage)
-  * 
   * @param lb: Current loan broker state
   * @param default_amount: Amount that defaulted
   * @returns result: Amount of cover to liquidate
