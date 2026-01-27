@@ -28,7 +28,6 @@
 datatype LoanBroker = LoanBroker(
   debt_total: real,
   cover_minimum: real,
-  cover_liquidation: real,
   cover_available: real
 )
 
@@ -38,7 +37,6 @@ method print_loan_broker(lb: LoanBroker)
   print "LoanBroker State:\n";
   print "  debt_total: ", lb.debt_total, "\n";
   print "  cover_minimum: ", lb.cover_minimum, "\n";
-  print "  cover_liquidation: ", lb.cover_liquidation, "\n";
   print "  cover_available: ", lb.cover_available, "\n";
 }
 /**
@@ -55,8 +53,6 @@ predicate ValidLoanBroker(lb: LoanBroker)
   lb.debt_total >= 0.0 &&
   lb.cover_minimum >= 0.0 &&
   lb.cover_minimum <= 1.0 &&
-  lb.cover_liquidation >= 0.0 &&
-  lb.cover_liquidation <= 1.0 &&
   lb.cover_available >= lb.debt_total * lb.cover_minimum
 }
 
@@ -96,13 +92,11 @@ method add_cover(lb: LoanBroker, additional_cover: real) returns (new_lb: LoanBr
   ensures ValidLoanBroker(new_lb)
   ensures new_lb.debt_total == lb.debt_total
   ensures new_lb.cover_minimum == lb.cover_minimum
-  ensures new_lb.cover_liquidation == lb.cover_liquidation
   ensures new_lb.cover_available == lb.cover_available + additional_cover
 {
   new_lb := LoanBroker(
     lb.debt_total,
     lb.cover_minimum,
-    lb.cover_liquidation,
     lb.cover_available + additional_cover
   );
 }
@@ -123,13 +117,11 @@ method remove_cover(lb: LoanBroker, amount: real) returns (new_lb: LoanBroker)
   ensures ValidLoanBroker(new_lb)
   ensures new_lb.debt_total == lb.debt_total
   ensures new_lb.cover_minimum == lb.cover_minimum
-  ensures new_lb.cover_liquidation == lb.cover_liquidation
   ensures new_lb.cover_available == lb.cover_available - amount
 {
   new_lb := LoanBroker(
     lb.debt_total,
     lb.cover_minimum,
-    lb.cover_liquidation,
     lb.cover_available - amount
   );
 }
@@ -150,7 +142,6 @@ method add_debt(lb: LoanBroker, additional_debt: real) returns (new_lb: LoanBrok
   ensures ValidLoanBroker(new_lb)
   ensures if CanAddDebt(lb, additional_debt) then new_lb.debt_total == lb.debt_total + additional_debt else new_lb.debt_total == lb.debt_total
   ensures new_lb.cover_minimum == lb.cover_minimum
-  ensures new_lb.cover_liquidation == lb.cover_liquidation
   ensures new_lb.cover_available == lb.cover_available
 {
   if (lb.debt_total + additional_debt) * lb.cover_minimum > lb.cover_available {
@@ -158,7 +149,6 @@ method add_debt(lb: LoanBroker, additional_debt: real) returns (new_lb: LoanBrok
     new_lb := LoanBroker(
       lb.debt_total,
       lb.cover_minimum,
-      lb.cover_liquidation,
       lb.cover_available
     );
   } else {
@@ -166,7 +156,6 @@ method add_debt(lb: LoanBroker, additional_debt: real) returns (new_lb: LoanBrok
     new_lb := LoanBroker(
       lb.debt_total + additional_debt,
       lb.cover_minimum,
-      lb.cover_liquidation,
       lb.cover_available
     );
   }
@@ -195,7 +184,6 @@ method default_loan(lb: LoanBroker, default_amount: real) returns (new_lb: LoanB
   ensures ValidLoanBroker(new_lb)
   ensures new_lb.debt_total == lb.debt_total - default_amount
   ensures new_lb.cover_minimum == lb.cover_minimum
-  ensures new_lb.cover_liquidation == lb.cover_liquidation
   ensures new_lb.cover_available == lb.cover_available - covered_amount
 {
   covered_amount := calculate_default(lb, default_amount);
@@ -205,7 +193,6 @@ method default_loan(lb: LoanBroker, default_amount: real) returns (new_lb: LoanB
   new_lb := LoanBroker(
     new_debt,
     lb.cover_minimum,
-    lb.cover_liquidation,
     new_cover
   );
 }
@@ -234,37 +221,21 @@ function calculate_default(lb: LoanBroker, default_amount: real): (result: real)
   requires ValidLoanBroker(lb)
   requires 0.0 <= default_amount <= lb.debt_total
   ensures 0.0 <= result <= default_amount
-  ensures result <= Min(lb.cover_available, lb.debt_total * lb.cover_minimum)
-  ensures result <= default_amount * lb.cover_minimum
-  // Full coverage case: when both ratios are 1.0 and cover >= debt, result equals default_amount
+  // the result cannot exceed the the minimum required cover
+  ensures result <= lb.debt_total * lb.cover_minimum
+  ensures result == default_amount * lb.cover_minimum
+  ensures result <= lb.cover_available
 {
-  if lb.debt_total == 0.0 then
+  if lb.debt_total == 0.0 || lb.cover_minimum == 0.0 then
     // No debt means no default possible (default_amount must be 0)
     0.0
   else
-    // Step 1: Calculate the loan's proportional share
-    var loan_share: real := default_amount / lb.debt_total;
+    assert lb.cover_minimum > 0.0;
+    var default_covered: real := default_amount * lb.cover_minimum;
 
-    // Step 2: Determine usable coverage (capped at minimum requirement)
-    var capped_cover: real := Min(lb.cover_available, lb.debt_total * lb.cover_minimum);
+    LemmaProductBound(lb.cover_minimum, default_amount);
 
-    // Step 3: Allocate proportional cover to this loan
-    LemmaNonNegProduct(loan_share, capped_cover);
-    LemmaProductBound(loan_share, capped_cover);
-    var allocated_cover: real := loan_share * capped_cover;
-    assert 0.0 <= allocated_cover <= capped_cover;
-
-    // Step 4: Apply liquidation ratio to get final amount
-    var result: real := allocated_cover * lb.cover_liquidation;
-    LemmaNonNegProduct(allocated_cover, lb.cover_liquidation);
-    LemmaProductBound(lb.cover_liquidation, allocated_cover);
-    assert 0.0 <= result <= allocated_cover;
-
-    // Proof hints for upper bound on result
-    LemmaMultiplyBothSides(lb.cover_liquidation, allocated_cover, default_amount * lb.cover_minimum);
-    LemmaProductOfFractionsLeOne(lb.cover_minimum, lb.cover_liquidation);
-
-    result
+    default_covered
 }
 
 // ============================================================================
@@ -354,11 +325,138 @@ lemma LemmaFullCoverageExact(debt_total: real, default_amount: real, cover_avail
   LemmaMultiplyByOne(default_amount);
 }
 
+method ScenarioMultipleLoans()
+{
+  var lb := LoanBroker(0.0, 0.1, 0.0);
+  var loans := [100.0, 200.0, 300.0, 400.0, 500.0];
+
+  var sum := 0.0;
+  for i := 0 to |loans|
+    invariant ValidLoanBroker(lb)
+    invariant sum == lb.debt_total
+    invariant sum == SumLoans(loans, 0, i)
+  {
+    print "Adding cover: ", loans[i] * lb.cover_minimum, " and debt: ", loans[i], "\n";
+    lb := add_cover(lb, loans[i] * lb.cover_minimum);
+    var lb2 := add_debt(lb, loans[i]);
+    sum := sum + loans[i];
+
+    LemmaSumLoansExtend(loans, i);
+
+    lb := lb2;
+  }
+
+  print "State after adding multiple loans:\n";
+  print_loan_broker(lb);
+
+  print "Defaulting loans one by one:\n";
+  var i := |loans|;
+  while i > 0
+    invariant ValidLoanBroker(lb)
+    invariant 0 <= i <= |loans|
+    invariant lb.debt_total == SumLoans(loans, 0, i)
+  {
+    i := i - 1;  // Decrement first so i is in valid bounds for loans[i]
+
+    // Before defaulting: debt_total == SumLoans(loans, 0, i+1)
+    // We need to prove loans[i] <= debt_total
+    LemmaSumLoansExtend(loans, i);
+    LemmaSumLoansNonNegative(loans, 0, i);
+
+    var covered : real;
+    lb, covered := default_loan(lb, loans[i]);
+
+    print "Defaulted loan: ", loans[i], ", Covered amount: ", covered, "\n";
+    print "State after default:\n";
+    print_loan_broker(lb);
+  }
+}
+
+// Add this function before ScenarioMultipleLoans
+function SumLoans(loans: seq<real>, start: nat, end: nat): (result: real)
+  requires 0 <= start <= end <= |loans|
+  ensures result == if start >= end then 0.0 else loans[start] + SumLoans(loans, start + 1, end)
+  decreases end - start
+{
+  if start >= end then 0.0
+  else loans[start] + SumLoans(loans, start + 1, end)
+}
+
+// Lemma: Each loan amount is at most the sum from that index onwards
+lemma LemmaSumLoansLowerBound(loans: seq<real>, i: nat, j: nat)
+  requires 0 <= i < j <= |loans|
+  requires forall k :: 0 <= k < |loans| ==> loans[k] >= 0.0
+  ensures loans[i] <= SumLoans(loans, i, j)
+  decreases j - i
+{
+  // Base case: j = i + 1, then SumLoans(loans, i, i+1) = loans[i] + 0 = loans[i]
+  // Inductive case: SumLoans(loans, i, j) = loans[i] + SumLoans(loans, i+1, j)
+  //                Since all loans are non-negative, SumLoans(loans, i+1, j) >= 0
+  //                Therefore SumLoans(loans, i, j) >= loans[i]
+}
+
+// Lemma: Subtracting the first element from SumLoans gives the tail sum
+lemma LemmaSumLoansDecompose(loans: seq<real>, i: nat, j: nat)
+  requires 0 <= i < j <= |loans|
+  ensures SumLoans(loans, i, j) - loans[i] == SumLoans(loans, i + 1, j)
+{
+  // This follows directly from the definition of SumLoans
+}
+
+// Lemma: Adding one element extends the sum
+lemma LemmaSumLoansExtend(loans: seq<real>, i: nat)
+  requires 0 <= i < |loans|
+  ensures SumLoans(loans, 0, i) + loans[i] == SumLoans(loans, 0, i + 1)
+{
+  // Prove by induction on i
+  if i == 0 {
+    // Base: SumLoans(loans, 0, 0) + loans[0] = 0 + loans[0] = loans[0]
+    //       SumLoans(loans, 0, 1) = loans[0] + SumLoans(loans, 1, 1) = loans[0] + 0 = loans[0]
+    assert SumLoans(loans, 0, 0) == 0.0;
+    assert SumLoans(loans, 1, 1) == 0.0;
+  } else {
+    // Inductive: SumLoans(loans, 0, i) = loans[0] + SumLoans(loans, 1, i)
+    //            SumLoans(loans, 0, i) + loans[i] = loans[0] + SumLoans(loans, 1, i) + loans[i]
+    //            By IH: SumLoans(loans, 1, i) + loans[i] = SumLoans(loans, 1, i+1)
+    //            So: loans[0] + SumLoans(loans, 1, i+1) = SumLoans(loans, 0, i+1)
+    LemmaSumLoansExtendHelper(loans, 1, i);
+  }
+}
+
+// Helper lemma for SumLoans extension starting from arbitrary index
+lemma LemmaSumLoansExtendHelper(loans: seq<real>, start: nat, i: nat)
+  requires 0 <= start <= i < |loans|
+  ensures SumLoans(loans, start, i) + loans[i] == SumLoans(loans, start, i + 1)
+  decreases i - start
+{
+  if start == i {
+    assert SumLoans(loans, start, i) == 0.0;
+  } else {
+    LemmaSumLoansExtendHelper(loans, start + 1, i);
+  }
+}
+
+// Lemma: Sum of non-negative numbers is non-negative
+lemma LemmaSumLoansNonNegative(loans: seq<real>, start: nat, end: nat)
+  requires 0 <= start <= end <= |loans|
+  requires forall k :: 0 <= k < |loans| ==> loans[k] >= 0.0
+  ensures SumLoans(loans, start, end) >= 0.0
+  decreases end - start
+{
+  if start >= end {
+    assert SumLoans(loans, start, end) == 0.0;
+  } else {
+    // SumLoans(loans, start, end) = loans[start] + SumLoans(loans, start+1, end)
+    // By IH: SumLoans(loans, start+1, end) >= 0.0
+    // Since loans[start] >= 0.0, their sum is >= 0.0
+    LemmaSumLoansNonNegative(loans, start + 1, end);
+  }
+}
 
 method ScenarioEmptyBroker()
 {
   // 1. Initialization: No debt, 10% min coverage requirement, 0 available cover.
-  var lb := LoanBroker(0.0, 0.0, 0.0, 0.0);
+  var lb := LoanBroker(0.0, 0.0, 0.0);
 
   // This is valid because 0.0 >= 0.0 * 0.1
   assert ValidLoanBroker(lb);
@@ -391,7 +489,7 @@ method ScenarioEmptyBroker()
 method ScenarioProportionalDefault()
 {
   // 1. Initialization: Empty broker with 10% min cover and 50% liquidation ratio
-  var lb := LoanBroker(0.0, 0.1, 0.5, 0.0);
+  var lb := LoanBroker(0.0, 0.1, 0.0);
   assert ValidLoanBroker(lb);
 
   // 2. Add cover: Must have at least 100.0 to support 1000.0 debt at 10% min cover
@@ -438,7 +536,7 @@ method ScenarioProportionalDefault()
 method ScenarioFullCoverDefault()
 {
   // 1. Initialization: Empty broker with 100% min cover and 100% liquidation ratio
-  var lb := LoanBroker(0.0, 1.0, 1.0, 0.0);
+  var lb := LoanBroker(0.0, 1.0, 0.0);
   assert ValidLoanBroker(lb);
 
   // 2. Add cover: Must have at least 1000.0 to support 1000.0 debt at 100% min cover
@@ -461,11 +559,35 @@ method ScenarioFullCoverDefault()
 
   print "State after full coverage default:\n";
   print_loan_broker(lb3);
-
-
 }
+
+method ScenarioTenPercent()
+{
+  var lb := LoanBroker(0.0, 0.1, 0.0);
+  assert ValidLoanBroker(lb);
+
+  // 2. Add cover: Must have at least 1000.0 to support 1000.0 debt at 100% min cover
+  lb := add_cover(lb, 1000.0);
+  // 3. Add debt
+  lb := add_debt(lb, 100.0);
+  assert lb.debt_total == 100.0;
+  assert lb.cover_available == 1000.0;
+
+  var lb2, covered2 := default_loan(lb, 50.0);
+  assert lb2.debt_total == 50.0;
+  assert lb2.cover_available == lb.cover_available - covered2;
+
+  print "State after full coverage default:\n";
+  print_loan_broker(lb2);
+  print "Covered amount: ", covered2, "\n";
+}
+
+
 method Main()
 {
+  ScenarioMultipleLoans();
+  return;
+  ScenarioTenPercent();
   ScenarioEmptyBroker();
   ScenarioProportionalDefault();
   ScenarioFullCoverDefault();
